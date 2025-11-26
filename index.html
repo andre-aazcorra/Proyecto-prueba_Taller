@@ -649,3 +649,60 @@
 </body>
 
 </html>
+const express = require('express');
+const { pipeline } = require('stream');
+const app = express();
+app.use(express.json());
+
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const GEMINI_API_URL = process.env.GEMINI_API_URL || 'https://YOUR_GEMINI_ENDPOINT_HERE'; // reemplaza con el endpoint correcto
+
+if (!GEMINI_API_KEY) console.warn('GEMINI_API_KEY no está configurada. Setea la variable de entorno antes de ejecutar el servidor.');
+
+app.post('/api/gemini-flash', async (req, res) => {
+  const { message, model } = req.body || {};
+  if (!message) return res.status(400).json({ error: 'message is required' });
+
+  try {
+    // Ajusta payload según el API real de Gemini Flash
+    const upstream = await fetch(GEMINI_API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${GEMINI_API_KEY}`
+      },
+      body: JSON.stringify({
+        model: model || 'gemini-flash',
+        input: message
+      })
+    });
+
+    if (!upstream.ok) {
+      const text = await upstream.text();
+      return res.status(502).json({ error: 'Upstream error', status: upstream.status, body: text });
+    }
+
+    // Si el upstream responde con stream, lo forwardea al cliente
+    const contentType = upstream.headers.get('content-type') || 'text/plain';
+    res.setHeader('content-type', contentType);
+
+    if (upstream.body) {
+      pipeline(upstream.body, res, (err) => {
+        if (err) {
+          console.error('Pipeline error', err);
+          try { res.end(); } catch(e) {}
+        }
+      });
+      return;
+    }
+
+    const json = await upstream.json();
+    res.json({ reply: json });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'internal server error', message: String(err) });
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`Proxy listo en http://localhost:${PORT}`));
